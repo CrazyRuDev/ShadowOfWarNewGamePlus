@@ -188,6 +188,7 @@ def check_army(base, source, gd):
     plain = ngplus.build(base, source, gd, log=lambda *a: None)
     new = ngplus.build(base, source, gd, log=lambda *a: None, new_army=True)
     sv.validate(new, 'новая армия')
+    check_orc_cells(new, gd)
     a = {o['number']: o for o in orcs.read(plain, gd)}
     b = {o['number']: o for o in orcs.read(new, gd)}
     check(set(a) == set(b), 'армия: изменились номера орков')
@@ -238,6 +239,7 @@ def check_twenty(base, source, gd):
     for n in returned.COUNTS:
         new = ngplus.build(base, source, gd, log=lambda *a: None, twenty=True, twenty_count=n, new_army=True)
         sv.validate(new, 'враги %d' % n)
+        check_orc_cells(new, gd)
         out, placed = returned.place(ready, source, gd, act1, n, 'none', 0, log=lambda *a: None)
         sv.validate(out, 'враги %d отдельно' % n)
         plan, traitors = returned.plan(source, gd, act1, n, ready)
@@ -354,7 +356,44 @@ def check_start_level(base, source, gd):
     print('   Талион и снаряжение: уровень %d' % level)
 
 
+def check_orc_cells(buf, gd):
+    """Count physical empty cells too; scanning only occupied records hid the loading crash."""
+    t, ranges = orcs.table(buf, gd.record)
+    mg = next(i for i, x in enumerate(t) if x.type == 0 and x.value == name_hash('MainGame')
+              and t[i + 1].type == 0x0C)
+    cell = ranges[0][0] - (mg + 3)
+    check(all(x.type == 0x0C and x.value == 0 for x in t[mg + 3:ranges[0][0]]),
+          'армия: неверные начальные пустые ячейки')
+    for s, e in ranges:
+        check(t[s + 1].value == cell, 'армия: номер %d находится в ячейке %d' % (t[s + 1].value, cell))
+        tail = e
+        while tail > s and t[tail - 1].type == 0x0C and t[tail - 1].value == 0:
+            tail -= 1
+        check([x.type for x in t[tail - 2:tail]] == [2, 0], 'армия: неверный конец записи')
+        cell += 1 + e - tail
+    check(cell == t[mg + 2].value, 'армия: ячеек %d, в заголовке %d' % (cell, t[mg + 2].value))
+
+
+def check_sparse_record():
+    """Empty slots must neither travel with the source nor disappear from the destination."""
+    def record(number):
+        return b'\x0c\x01\x04' + struct.pack('<i', number) + b'\x02\x02\x00' + struct.pack('<I', 123)
+    first, last = record(0), record(3)
+    holes = b'\x0c\x00' * 2
+    buf = first + holes + last + holes + b'\x04\x00\x00\x00\x00'
+    t = sv.tokens(buf, 0, len(buf))
+    starts = [0, 6]
+    end = len(t) - 1
+    a, b = army._record(buf, t, starts, end, 0)
+    check(buf[a:b] == first, 'пустые ячейки скопированы с первым орком')
+    check(buf[:a] + last + buf[b:] == last + holes + last + holes + buf[-5:],
+          'замена орка удалила пустые ячейки опоры')
+    a, b = army._record(buf, t, starts, end, 3)
+    check(buf[a:b] == last, 'пустые ячейки скопированы с последним орком')
+
+
 def check_orcs(name, buf, gd):
+    check_orc_cells(buf, gd)
     army = orcs.read(buf, gd)
     nums = [o['number'] for o in army]
     check(army and len(nums) == len(set(nums)), '%s: орки без номеров или с повторами' % name)
@@ -560,6 +599,7 @@ def main():
         except (AttributeError, ValueError):
             pass
     gd = GameData(os.path.join(args.data, 'game.gamedb'), os.path.join(args.data, 'string_ruru.strdb'))
+    check_sparse_record()
 
     saves = {}
     folders = [args.saves, os.path.join(PROJECT, 'app', 'gui', 'bases')]      # + the bases shipped with the tool
