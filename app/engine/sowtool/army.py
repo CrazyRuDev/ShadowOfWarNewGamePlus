@@ -51,8 +51,15 @@ def _table(buf, rec):
 def _record(buf, t, starts, end, number):
     k = next(k for k, s in enumerate(starts) if t[s + 1].value == number)
     a = t[starts[k]].pos
-    b = t[starts[k + 1]].pos if k + 1 < len(starts) else t[end].pos
-    return a, b
+    stop = starts[k + 1] if k + 1 < len(starts) else end
+    # Empty MainGame cells after this orc belong to the table, not to its record.
+    # Copying them inserts uncounted cells; replacing them erases existing cells.
+    # The record itself ends in 02 <rank> | 00 <role>, never 0c 00.
+    while stop > starts[k] and t[stop - 1].type == 0x0C and t[stop - 1].value == 0:
+        stop -= 1
+    if [x.type for x in t[stop - 2:stop]] != [2, 0]:
+        raise sv.SaveError('Не найдена граница записи орка %d.' % number)
+    return a, t[stop - 1].end
 
 
 def _hierarchy(t, rec, faction, prefix):
